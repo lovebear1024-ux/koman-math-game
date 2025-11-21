@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可曼與白沙屯媽祖的數學冒險 (V4.5 最終修正版)</title>
+    <style>
+        /* --- 全局樣式 (省略部分未變動內容) --- */
+        :root { --main-color: #FF6B81; --bg-color: #FFF5E6; }
+        body { font-family: "Microsoft JhengHei", sans-serif; background-color: var(--bg-color); margin: 0; height: 100vh; display: flex; justify-content: center; align-items: center; user-select: none; }
+        
+        #game-container { width: 95%; max-width: 900px; height: 95%; max-height: 700px; background: white; border-radius: 25px; box-shadow: 0 15px 35px rgba(0,0,0,0.15); position: relative; overflow: hidden; border: 6px solid var(--main-color); display: flex; flex-direction: column; }
+
+        .scene { display: none; width: 100%; height: 100%; padding: 20px; box-sizing: border-box; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(180deg, #fff 0%, #fff0f3 100%); }
+        .scene.active { display: flex; }
+
+        .avatar { width: 100px; height: 100px; border-radius: 50%; border: 4px solid var(--main-color); object-fit: cover; background: white; display: flex; justify-content: center; align-items: center; font-size: 50px; }
+        .btn { background: var(--main-color); color: white; border: none; padding: 15px 40px; border-radius: 50px; font-size: 1.5rem; cursor: pointer; box-shadow: 0 6px 0 #C44D5E; margin: 10px; }
+        .btn:active { transform: translateY(6px); box-shadow: none; }
+
+        .level-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; width: 100%; max-width: 700px; }
+        .level-card { background: white; border: 3px solid var(--main-color); border-radius: 20px; padding: 10px; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
+        .level-card.locked { background: #eee; border-color: #999; filter: grayscale(1); cursor: not-allowed; }
+        
+        .question-container { background: white; padding: 20px; border-radius: 20px; width: 90%; min-height: 120px; display: flex; align-items: center; justify-content: center; border: 2px solid #eee; margin-bottom: 20px; cursor: pointer; position: relative; }
+        .options-container { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; width: 90%; }
+        .option-btn { background: #a8e6cf; border: none; padding: 15px; border-radius: 15px; font-size: 1.4rem; cursor: pointer; box-shadow: 0 5px 0 #16a085; }
+        .option-btn:active { transform: translateY(5px); box-shadow: none; }
+
+        #feedback-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; pointer-events: none; z-index: 100; }
+        .feedback-icon { font-size: 100px; animation: popFade 0.8s ease-out forwards; position: absolute; text-shadow: 0 0 10px rgba(0,0,0,0.2); }
+        @keyframes popFade { 0% { transform: scale(0.5); opacity: 1; } 50% { transform: scale(1.5); opacity: 1; } 100% { transform: scale(2); opacity: 0; } }
+
+        .progress-track { width: 90%; height: 15px; background: #ddd; border-radius: 10px; margin-top: 15px; overflow: hidden; }
+        .progress-bar { height: 100%; background: var(--main-color); width: 0%; transition: width 0.3s; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="scene-start" class="scene active">
+        <div style="display:flex; gap:20px; margin-bottom:20px;">
+            <div class="avatar">👧🏻</div> 
+            <div class="avatar">🤶</div>
+        </div>
+        <h1>可曼與白沙屯媽祖的數學冒險</h1>
+        <button class="btn" onclick="window.startGame()">開始冒險</button>
+    </div>
+
+    <div id="scene-map" class="scene">
+        <div class="level-grid" id="level-grid"></div>
+    </div>
+
+    <div id="scene-game" class="scene">
+        <div style="width:100%; display:flex; justify-content:space-between; padding:0 20px;">
+             <div class="avatar" style="width:50px; height:50px; font-size:25px;">👧🏻</div>
+             <div style="font-size:1.2rem; font-weight:bold; color:var(--main-color);">第 <span id="q-current">1</span> / 15 題</div>
+        </div>
+        <div class="question-container" onclick="window.speakQuestion()">
+            <h2 id="question-text" style="margin:0;"></h2>
+            <div style="position:absolute; right:10px; bottom:10px; font-size:20px; opacity:0.5;">🔊</div>
+        </div>
+        <div class="options-container" id="options-area"></div>
+        <div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div>
+        <div id="feedback-overlay"></div>
+    </div>
+
+    <div id="scene-result" class="scene">
+        <h1 id="result-title"></h1>
+        <div style="font-size:60px; margin:10px;" id="result-stars"></div>
+        <p id="result-msg" style="font-size:1.2rem;"></p>
+        <div id="result-actions"></div>
+    </div>
+
+    <div id="scene-final" class="scene" style="background:#87cefa; color:white;">
+        <div style="font-size:80px;">🎆 🏆 🎆</div>
+        <h1>全部通關！</h1>
+        <button class="btn" style="background:white; color:var(--main-color);" onclick="window.renderMap()">再玩一次</button>
+    </div>
+</div>
+
+<script>
+// --- 1. 基礎工具 ---
+function shuffleArray(array) {
+    for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+    }
+    return array;
+}
+
+// --- 2. 資料設定 ---
+const levels = [
+    { id: 'count', name: '通霄', zhu: 'ㄊㄨㄥ ㄒㄧㄠ', icon: '🍊' },
+    { id: 'addsub', name: '市集', zhu: 'ㄕˋ ㄐㄧˊ', icon: '🍱' },
+    { id: 'multi', name: '廟會', zhu: 'ㄇㄧㄠˋ ㄏㄨㄟˋ', icon: '🧨' },
+    { id: 'measure', name: '修橋', zhu: 'ㄒㄧㄡ ㄑㄧㄠˊ', icon: '📏' },
+    { id: 'time', name: '吉時', zhu: 'ㄐㄧˊ ㄕˊ', icon: '⏰' },
+    { id: 'shape', name: '古蹟', zhu: 'ㄍㄨˇ ㄐㄧ', icon: '🔺' }
+];
+
+let unlockedLevel = 0;
+let currentQuestions = [];
+let qIndex = 0;
+let correctCount = 0;
+let currentLvlIdx = 0;
+
+// --- 3. 全域功能 ---
+window.startGame = function() {
+    try {
+        window.renderMap();
+    } catch (e) {
+        alert("啟動遊戲發生錯誤: " + e.message + " 請檢查 console (F12) 獲得更多細節。"); 
+    }
+};
+
+window.speakQuestion = function() {
+    const text = document.getElementById('question-text').innerText;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-TW';
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+};
+
+window.renderMap = function() {
+    const grid = document.getElementById('level-grid');
+    grid.innerHTML = '';
+    
+    levels.forEach((lvl, idx) => {
+        const isLocked = idx > unlockedLevel;
+        const div = document.createElement('div');
+        div.className = `level-card ${isLocked ? 'locked' : ''}`;
+        
+        div.innerHTML = `
+            <div style="font-size:30px;">${isLocked ? '🔒' : lvl.icon}</div>
+            <div style="font-weight:bold;">${lvl.name}</div>
+            ${idx < unlockedLevel ? '<div style="color:gold;">⭐⭐⭐</div>' : ''}
+        `;
+        div.onclick = () => { if(!isLocked) window.startLevel(idx); };
+        grid.appendChild(div);
+    });
+    switchScene('scene-map');
+};
+
+window.startLevel = function(idx) {
+    currentLvlIdx = idx;
+    qIndex = 0;
+    correctCount = 0;
+    
+    try {
+        currentQuestions = generateQuestions(levels[idx].id);
+    } catch (e) {
+         alert("生成題目時發生錯誤: " + e.message + " 請檢查 console (F12) 獲得更多細節。");
+         return;
+    }
+    
+    // 確保有足夠的題目
+    if (currentQuestions.length < 15) {
+        const originalLength = currentQuestions.length;
+        for (let i = originalLength; i < 15; i++) {
+            currentQuestions.push(currentQuestions[i % originalLength]);
+        }
+    }
+
+
+    switchScene('scene-game');
+    loadQuestion();
+};
+
+// --- 內部邏輯 ---
+function switchScene(id) {
+    document.querySelectorAll('.scene').forEach(el => el.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+}
+
+function loadQuestion() {
+    if (qIndex >= currentQuestions.length) {
+        finishLevel();
+        return;
+    }
+    
+    const q = currentQuestions[qIndex];
+    document.getElementById('q-current').innerText = qIndex + 1;
+    document.getElementById('progress-bar').style.width = `${((qIndex + 1) / 15) * 100}%`;
+    
+    document.getElementById('question-text').innerText = q.text; 
+    
+    const area = document.getElementById('options-area');
+    area.innerHTML = '';
+    
+    let opts = [...q.options];
+    if (!opts.includes(q.answer)) {
+        opts.push(q.answer);
+    }
+    
+    opts = shuffleArray(opts.slice(0, 4)); 
+
+    opts.forEach(opt => {
+        const btn = document.createElement('button');
+        btn.className = 'option-btn';
+        btn.innerText = opt; 
+        btn.onclick = () => check(opt, q.answer);
+        area.appendChild(btn);
+    });
+    
+    if (window.speechSynthesis) {
+        setTimeout(window.speakQuestion, 500);
+    }
+}
+
+function check(sel, ans) {
+    const box = document.querySelector('.question-container');
+    const overlay = document.getElementById('feedback-overlay');
+    const isCorrect = (String(sel) === String(ans)); 
+
+    const icon = document.createElement('div');
+    icon.className = 'feedback-icon';
+
+    if(isCorrect) {
+        correctCount++;
+        box.style.background = '#e8f8f5'; 
+        icon.innerHTML = '🎉';
+    } else {
+        box.style.background = '#fdedec'; 
+        icon.innerHTML = '❌';
+        icon.style.color = 'red';
+    }
+    
+    overlay.appendChild(icon);
+
+    setTimeout(() => {
+        box.style.background = 'white';
+        overlay.innerHTML = ''; 
+        qIndex++;
+        if(qIndex >= 15) finishLevel();
+        else loadQuestion();
+    }, 800);
+}
+
+function finishLevel() {
+    const pass = correctCount >= 13;
+    switchScene('scene-result');
+    const title = document.getElementById('result-title');
+    const msg = document.getElementById('result-msg');
+    const acts = document.getElementById('result-actions');
+    
+    if(pass) {
+        title.innerText = '過關';
+        document.getElementById('result-stars').innerText = '⭐⭐⭐';
+        msg.innerText = `答對 ${correctCount} 題`;
+        
+        if(currentLvlIdx === unlockedLevel) unlockedLevel++;
+        
+        if(unlockedLevel >= levels.length) {
+            acts.innerHTML = `<button class="btn" onclick="switchScene('scene-final')">領獎</button>`;
+        } else {
+            acts.innerHTML = `<button class="btn" onclick="window.renderMap()">下一關</button>`;
+        }
+    } else {
+        title.innerText = '加油';
+        document.getElementById('result-stars').innerText = '⭐';
+        msg.innerText = `要 13 題才行`;
+        acts.innerHTML = `<button class="btn" onclick="window.startLevel(${currentLvlIdx})">重玩</button>`;
+    }
+}
+
+// --- 4. 題庫生成器 ---
+function generateQuestions(type) {
+    let pool;
+    if(type === 'count') pool = createCountTemplates();
+    else if(type === 'addsub') pool = createAddSubTemplates();
+    else if(type === 'multi') pool = createMultiTemplates();
+    else if(type === 'measure') pool = createMeasureTemplates();
+    else if(type === 'time') pool = createTimeTemplates();
+    else if(type === 'shape') pool = createShapeTemplates();
+    else return []; 
+    
+    const factory = shuffleArray(pool);
+    
+    let list = [];
+    for(let i=0; i<15; i++) {
+        const templateFunction = factory[i % factory.length]; 
+        list.push(templateFunction());
+    }
+    return list;
+}
+
+// =========================================================
+// 場景 1: 通霄 (數與量)
+// =========================================================
+function createCountTemplates() {
+    return [
+        // 位值 - 組合 (香油錢)
+        () => { const h = Math.floor(Math.random()*8)+1; const t = Math.floor(Math.random()*9); const u = Math.floor(Math.random()*9); const ans = h*100 + t*10 + u; return { text: `信徒捐獻了 ${h} 個百元、${t} 個十元、${u} 個一元，香油錢總共是多少元？`, answer: ans, options: [ans, ans+10, h+t+u, ans-1] }; },
+        // 數數 - 數列 (報馬仔的腳步)
+        () => { const start = Math.floor(Math.random() * 5 + 1) * 10; const diff = Math.random() > 0.5 ? 10 : 100; const middle = start + diff; const ans = start + diff * 2; 
+        return { text: `信徒號碼牌依序是 ${start}, ${middle}, 請問下一個號碼是多少？（規律是每次增加 ${diff}）`, answer: ans, options: [ans, ans + diff, ans - diff, start] }; },
+        // 位值 - 拆解 (問百位數)
+        () => { const n = Math.floor(Math.random()*800) + 100; const ans = Math.floor(n/100); return { text: `紅色的功德箱號碼是 ${n}，請問百位數的數字是？`, answer: ans, options: [ans, Math.floor(n/10)%10, n%10, ans+1] }; },
+        // 數與量 - 減法 (發水)
+        () => { const total = Math.floor(Math.random()*100)+50; const give = Math.floor(Math.random()*30)+10; return { text: `善心人士準備了 ${total} 瓶結緣水，已發給香客 ${give} 瓶，還剩下幾瓶？`, answer: total-give, options: [total-give, total-give+10, total+give, total-give-5] }; },
+        // 數與量 - 比大小 (信徒人數)
+        () => { const a = Math.floor(Math.random()*500)+100; const b = a + Math.floor(Math.random()*50)+1; return { text: `甲村來了 ${a} 個信徒，乙村來了 ${b} 個信徒。請問哪一村來的人數比較多？（回答較大數字）`, answer: b, options: [b, a, b-10, a-1] }; },
+        // 數數 - 連續數 (數幾個百)
+        () => { const start = Math.floor(Math.random()*5)*100 + 100; const ans = start + 200; return { text: `從 ${start} 開始，數 2 個百（跳 200），數字是多少？`, answer: ans, options: [ans, ans+100, ans-10, start+2] }; },
+        // 數與量 - 金紙數量
+        () => { const ten = Math.floor(Math.random()*15)+5; const mult = 100; return { text: `廟方準備了 ${ten} 疊一百元的金紙，請問總價值有多少元？`, answer: ten*mult, options: [ten*mult, ten*mult+10, ten, ten*mult-10] }; },
+        // 數與量 - 加法 (燈籠)
+        () => { const a = Math.floor(Math.random()*50)+10; const b = Math.floor(Math.random()*40)+10; return { text: `廟埕掛了 ${a} 個紅燈籠，又加掛 ${b} 個黃燈籠。總共有幾個燈籠？`, answer: a+b, options: [a+b, a+b+10, a+b-5, a] }; },
+        // 位值 - 拆解 (問十位數)
+        () => { const n = Math.floor(Math.random()*800) + 100; const ans = Math.floor(n/10)%10; return { text: `轎子上的編號是 ${n}，請問這個號碼十位數的數字是？`, answer: ans, options: [ans, Math.floor(n/100), n%10, ans+1] }; },
+        // 數與量 - 三數比大小
+        () => { const nums = [Math.floor(Math.random()*500)+200, Math.floor(Math.random()*500)+200, Math.floor(Math.random()*500)+200]; const maxNum = Math.max(...nums); return { text: `三塊匾額上的數字是 ${nums[0]}, ${nums[1]}, ${nums[2]}，請問其中最大的數字是？`, answer: maxNum, options: [maxNum, maxNum-10, Math.min(...nums), maxNum+1] }; },
+        // 位值 - 個位數的代表
+        () => { const n = Math.floor(Math.random()*800) + 100; const digit = n % 10; return { text: `香客名單編號 ${n} 中，個位數 ${digit} 代表幾個一？`, answer: digit, options: [digit, digit+10, Math.floor(n/10)%10, digit+1] }; },
+        // 數數 - 連續數 (數幾個十)
+        () => { const start = Math.floor(Math.random()*15)*10 + 100; const ans = start + 30; return { text: `從 ${start} 開始，數 3 個十，數字是多少？`, answer: ans, options: [ans, ans+10, start+3, ans-10] }; },
+        // 數與量 - 減法 (平安符)
+        () => { const total = Math.floor(Math.random()*100)+50; const sub = Math.floor(Math.random()*20)+5; return { text: `媽祖發放了 ${total} 個平安符，第一批香客拿走 ${sub} 個，還剩下幾個？`, answer: total-sub, options: [total-sub, total+sub, total-sub-5, total-sub+5] }; },
+        // 位值 - 百位比較
+        () => { const a = Math.floor(Math.random()*8)+1; const b = a + 1; const ans = b; return { text: `百位數是 ${a} 的數字和百位數是 ${b} 的數字相比，請問哪一個比較大？（回答較大數字的百位數）`, answer: b, options: [b, a, b-2, a-1] }; },
+        // 位值 - 組合 (四百多)
+        () => { const a = 400; const b = Math.floor(Math.random()*9)*10; const c = Math.floor(Math.random()*9); const ans = a+b+c; return { text: `4 個百、${Math.floor(b/10)} 個十和 ${c} 個一，合起來是多少？`, answer: ans, options: [ans, ans+10, a+b+c+100, ans-1] }; },
+    ];
+}
+
+// =========================================================
+// 場景 2: 市集 (加減法應用題)
+// =========================================================
+function createAddSubTemplates() {
+    return [
+        // 加法：買點心
+        () => { const a = Math.floor(Math.random()*30)+10; const b = Math.floor(Math.random()*20)+5; return { text: `買了 ${a} 元的鹹粿，又買了 ${b} 元的麻糬，總共要付多少元？`, answer: a+b, options: [a+b, a+b+10, a, b] }; },
+        // 減法：賣掉
+        () => { const sum = Math.floor(Math.random()*50)+20; const b = Math.floor(Math.random()*20)+5; const a = sum - b; return { text: `攤販做了 ${sum} 個壽桃，賣掉 ${b} 個，還剩幾個壽桃？`, answer: a, options: [a, a+5, sum, b] }; },
+        // 減法：找錢 (經典)
+        () => { const sum = Math.floor(Math.random()*10)*10 + 50; const b = Math.floor(Math.random()*30)+10; const a = sum - b; return { text: `買香花了 ${b} 元，給老闆 ${sum} 元，老闆要找回多少元？`, answer: a, options: [a, a+10, sum, sum+b] }; },
+        // 加法：兩箱供品
+        () => { const a = Math.floor(Math.random()*30)+10; const b = Math.floor(Math.random()*30)+10; return { text: `香客團捐了第 1 箱 ${a} 個供品，第 2 箱 ${b} 個供品，共有多少個？`, answer: a+b, options: [a+b, a+b-5, a, b] }; },
+        // 減法：比較數量
+        () => { const a = Math.floor(Math.random()*40)+20; const b = Math.floor(Math.random()*20)+5; const diff = a-b; return { text: `紅旗幟 ${a} 支，比黃旗幟 ${b} 支多幾支？`, answer: diff, options: [diff, diff+10, a, b] }; },
+        // 加法：賺錢
+        () => { const a = Math.floor(Math.random()*30)+10; const b = Math.floor(Math.random()*20)+5; return { text: `本來有 ${a} 元點心費，又撿到 ${b} 元零錢，現在有多少錢？`, answer: a+b, options: [a+b, a, b, a+b-5] }; },
+        // 加法：三個點心
+        () => { const a = Math.floor(Math.random()*15)+5; const b = Math.floor(Math.random()*15)+5; const c = Math.floor(Math.random()*15)+5; const ans = a+b+c; return { text: `買了 ${a} 塊餅、${b} 塊糕、${c} 杯茶，總共是幾個點心？`, answer: ans, options: [ans, ans-5, a+b, a+c] }; },
+        // 減法：未知數 (總數減去部分)
+        () => { const a = Math.floor(Math.random()*40)+10; const b = Math.floor(Math.random()*20)+5; const sum = a+b; return { text: `總共有 ${sum} 個香爐，移走 ? 個後剩 ${a} 個。請問移走幾個？`, answer: b, options: [b, sum, a, b+5] }; },
+        // 加法：未知數 (部分加上部分)
+        () => { const a = Math.floor(Math.random()*30)+10; const b = Math.floor(Math.random()*20)+5; const sum = a+b; return { text: `紅帽子 ${a} 人，藍帽子 ? 人，共 ${sum} 人。請問藍帽子有幾人？`, answer: b, options: [b, sum, a, b-5] }; },
+        // 加法：三數連續加法
+        () => { const total = Math.floor(Math.random()*50)+20; const a = Math.floor(Math.random()*15)+5; const b = Math.floor(Math.random()*10)+5; const ans = total - a - b; return { text: `有 ${total} 顆糖，發給 A 區 ${a} 顆，發給 B 區 ${b} 顆，還剩幾顆？`, answer: ans, options: [ans, total, a+b, ans+5] }; },
+        // 減法：兩數連續減法
+        () => { const total = Math.floor(Math.random()*60)+30; const a = Math.floor(Math.random()*15)+5; const b = Math.floor(Math.random()*10)+5; const ans = total - a - b; return { text: `旗幟有 ${total} 支，風吹壞 ${a} 支，又捐出 ${b} 支，還剩幾支？`, answer: ans, options: [ans, total, a+b, ans+5] }; },
+        // 減法：兩位數減法 (主題化)
+        () => { const a = Math.floor(Math.random()*50)+50; const b = Math.floor(Math.random()*30)+10; return { text: `信徒 ${a} 人，其中 ${b} 人是第一次參加。請問有多少人不是第一次參加？`, answer: a-b, options: [a-b, a+b, a-b+5, b] }; },
+        // 加法：三位數加法
+        () => { const a = Math.floor(Math.random()*100)+200; const b = Math.floor(Math.random()*100)+100; return { text: `甲地香客 ${a} 人，乙地香客 ${b} 人，全部有多少人？`, answer: a+b, options: [a+b, a+b+10, a, a+b-5] }; },
+        // 減法：整百數減法
+        () => { const total = Math.floor(Math.random()*5)*100 + 100; const b = Math.floor(Math.random()*50)+20; const a = total - b; return { text: `廟方準備 ${total} 個毛巾，用掉 ${b} 個，還剩多少個毛巾？`, answer: a, options: [a, a+10, total, b] }; },
+        // 修正後的湊錢題：目標數量
+        () => { const a = Math.floor(Math.random()*15)+5; const b = Math.floor(Math.random()*15)+5; const target = a + b; return { text: `要買 ${target} 元的香，剛好有 ${a} 元的零錢和 ${b} 元的鈔票，這樣夠嗎？（回答總金額）`, answer: target, options: [target, target+5, a, b] }; },
+    ];
+}
+
+// =========================================================
+// 場景 3: 廟會 (乘法)
+// =========================================================
+function createMultiTemplates() {
+    return [
+        () => { const a=5, b=Math.floor(Math.random()*6)+2; return { text: `每輛車坐 ${a} 位轎班，共有 ${b} 輛車，總共幾人？`, answer: a*b, options: [a*b, a+b, a*b+a, a*b-b] }; },
+        () => { const a=3, b=Math.floor(Math.random()*7)+3; return { text: `媽祖發給 ${b} 個小朋友，每人 ${a} 個壽桃，總共發了幾個？`, answer: a*b, options: [a*b, a+b, a*b+1, a*b-1] }; },
+        () => { const a=4, b=Math.floor(Math.random()*5)+4; return { text: `隊伍中有 ${b} 隊旗，每隊旗子有 ${a} 支，共有幾支旗子？`, answer: a*b, options: [a*b, a*b+a, a*b-b, b] }; },
+        () => { const a=Math.floor(Math.random()*8)+2, b=7; return { text: `香客準備了 ${a} 箱供品，每箱有 ${b} 盤水果，請問 ${a} × ${b} 是多少？`, answer: a*b, options: [a*b, a+b, a*b+a, a*b-1] }; },
+        () => { const a=8, b=Math.floor(Math.random()*5)+2; return { text: `準備 ${b} 串鞭炮，每串有 ${a} 個，合起來總共有幾個？`, answer: a*b, options: [a*b, a*b+b, a*b-a, a+b] }; },
+        () => { const a=9, b=Math.floor(Math.random()*5)+2; return { text: `廟會廣場擺了 ${a} 行，每行 ${b} 張椅子，總共幾張？`, answer: a*b, options: [a*b, a+b, a*b+1, a*b-1] }; },
+        () => { const a=Math.floor(Math.random()*4)+2, b=7; return { text: `每人點 ${a} 炷香，共有 ${b} 位信徒，請問總共點了幾炷？`, answer: a*b, options: [a*b, a*b+a, a*b-a, a+b] }; },
+        () => { const a=Math.floor(Math.random()*3)+2, b=8; return { text: `媽祖的 ${b} 位侍衛，每人拿 ${a} 個法器，總共有幾個法器？`, answer: a*b, options: [a*b, a*b+a, a*b-a, a+b] }; },
+    ];
+}
+
+// =========================================================
+// 場景 4: 修橋 (測量與單位) 
+// =========================================================
+function createMeasureTemplates() {
+    return [
+        // 轉換：公尺 $\to$ 公分 (標準)
+        () => { return {text:`1 公尺 = ? 公分`, answer:100, options:[10,100,1000,1]}; },
+        // 轉換：公里 $\to$ 公尺 (標準)
+        () => { return {text:`遶境走了 1 公里，是幾公尺？`, answer:1000, options:[100,1000,10000,10]}; },
+        // 轉換：公尺 $\to$ 公里 (主題化)
+        () => { return {text:`報馬仔跑了 5000 公尺，請問是幾公里？`, answer:5, options:[5, 50, 500, 5000]}; },
+        // 轉換：公克 $\to$ 公斤 (標準)
+        () => { return {text:`1 公斤 = ? 公克`, answer:1000, options:[100,1000,10000,10]}; },
+        // 單位選擇 (高度估算)
+        () => { return {text:`媽祖鑾轎的高度大約是 1 ?`, answer:'公尺', options:['公分','公尺','公斤','公里']}; },
+        // 單位選擇 (估算 - 遠距離)
+        () => { return {text:`從白沙屯到北港大約 300 ?`, answer:'公里', options:['公分','公尺','公斤','公里']}; },
+        // 轉換：公分 $\to$ 公尺 (主題化)
+        () => { return {text:`搭建牌樓需要 800 公分的竹子，是幾公尺？`, answer:8, options:[8, 80, 800, 0.8]}; },
+        // 單位選擇 (估算 - 重量)
+        () => { return {text:`一顆大壽桃大約 1000 ?`, answer:'公克', options:['公克','公斤','公尺','公里']}; },
+        // 轉換：公里 $\to$ 公尺 (主題化)
+        () => { return {text:`隊伍預計還要走 2 公里，等於幾公尺？`, answer:2000, options:[200, 2000, 20000, 2]}; },
+        // 單位選擇 (估算 - 近距離)
+        () => { return {text:`平安符的長度約 8 ?`, answer:'公分', options:['公分','公尺','公里','公克']}; },
+        // 單位選擇 (測量工具)
+        () => { return {text:`測量香案桌的長度，應用什麼單位最適合？`, answer:'公分', options:['公分','公尺','公里','公噸']}; },
+        // 轉換：公尺 $\to$ 公分 (主題化)
+        () => { return {text:`旗杆長度 4 公尺，是幾公分？`, answer:400, options:[40, 400, 4000, 4]}; },
+        // 單位估算 (大型建築)
+        () => { return {text:`轎班隊伍看到一棟三層樓高的房子，約是 9 ?`, answer:'公尺', options:['公分','公尺','公斤','公里']}; },
+        // 單位選擇 (估算 - 重量)
+        () => { return {text:`媽祖鑾轎大約重 500 ?`, answer:'公斤', options:['公克','公斤','公尺','公噸']}; },
+        // 轉換：公斤 $\to$ 公克 (主題化)
+        () => { return {text:`信徒捐贈一包 2 公斤的米，是幾公克？`, answer:2000, options:[200, 2000, 20000, 20]}; },
+    ];
+}
+
+// =========================================================
+// 場景 5: 吉時 (時間) - 修正重複題目
+// =========================================================
+function createTimeTemplates() {
+    return [
+        // 1. 小時後
+        () => { const h=Math.floor(Math.random()*11)+1; return { text: `媽祖鑾轎在 ${h} 點抵達，1 小時後是幾點？`, answer: `${h+1}點`, options: [`${h+1}點`, `${h}點`, `${h+2}點`, `12點`] }; },
+        // 2. 半小時後
+        () => { const h=Math.floor(Math.random()*11)+1; return { text: `媽祖在 ${h}:30 休息，再過 30 分鐘是幾點？`, answer: `${h+1}點`, options: [`${h+1}點`, `${h}:30`, `${h+2}點`, `12點`] }; },
+        // 3. 幾天換算成小時
+        () => { const d=Math.floor(Math.random()*2)+3; return { text: `遶境走了 ${d} 天，總共是幾個小時？`, answer: d*24, options: [d*24, d*12, d*60, 24] }; },
+        // 4. 小時換算成分鐘
+        () => { const h=Math.floor(Math.random()*3)+1; return { text: `隊伍要走 ${h} 小時的路程，等於幾分鐘？`, answer: h*60, options: [h*60, h*30, 60, h+60] }; },
+        // 5. 比較時間長度 (小時差)
+        () => { const h1=Math.floor(Math.random()*5)+1; const h2=h1+Math.floor(Math.random()*3)+2; const diff=h2-h1; return { text: `從 ${h1} 點到 ${h2} 點，請問隊伍走了幾小時？`, answer: diff, options: [diff, diff+1, h2, h1] }; },
+        // 6. 分鐘換算成長針位置
+        () => { const m=Math.floor(Math.random()*4)*15 + 15; const p = m/5; return { text: `長針從 12 走到 ${p}，表示隊伍已經走了幾分鐘？`, answer: m, options: [m, m+5, p, m-5] }; },
+        // 7. 分鐘換算成數字 (半小時)
+        () => { const h=Math.floor(Math.random()*11)+1; return { text: `媽祖決定 ${h} 點半起駕，請問鐘面上長針（分針）指著哪個數字？`, answer: 6, options: [6, 12, 3, 9] }; },
+        // 8. 短針位置判斷 (半小時)
+        () => { const h=Math.floor(Math.random()*11)+1; return { text: `媽祖預計在 ${h}:30 休息，請問時針會在 ${h} 和 ${h+1} 之間嗎？（回答 是 或 否）`, answer: '是', options: ['是', '否', '在 6', '在 12'] }; },
+        // 9. 幾分鐘前 (整點)
+        () => { const h=Math.floor(Math.random()*10)+2; const m=Math.floor(Math.random()*2)*10 + 10; return { text: `${h} 點前 ${m} 分鐘是幾點幾分？`, answer: `${h-1}:${60-m}`, options: [`${h-1}:${60-m}`, `${h}:${60-m}`, `${h-1}:00`, `${h}:00`] }; },
+        // 10. 幾分鐘後 (不超過一小時)
+        () => { const h=Math.floor(Math.random()*11)+1; const m=Math.floor(Math.random()*4)*10; const add=Math.floor(Math.random()*10)+5; const new_m=m+add; return { text: `隊伍從 ${h}:${m} 出發，走了 ${add} 分鐘，現在是幾點幾分？`, answer: `${h}:${new_m}`, options: [`${h}:${new_m}`, `${h-1}:${new_m}`, `${h}:${m}`, `${h+1}:${new_m}`] }; },
+        // 11. 長針指著 3
+        () => { const h=Math.floor(Math.random()*11)+1; return { text: `${h}:15 時，鐘面上的長針（分針）指著哪個數字？`, answer: 3, options: [3, 12, 1, 4] }; },
+        // 12. 短針指著 12
+        () => { return { text: `短針（時針）指著 12，長針（分針）指著 3 是幾點幾分？`, answer: '12:15', options: ['12:15', '3:00', '12:03', '3:12'] }; },
+        // 13. 一年有幾個月份
+        () => { return { text: `從開始遶境到結束，要經過幾個月份？（回答一年有幾個月）`, answer: 12, options: [12, 30, 24, 7] }; },
+        // 14. 比較時間長度 (分鐘差)
+        () => { const h=Math.floor(Math.random()*11)+1; const m1=10; const m2=40; const diff=m2-m1; return { text: `從 ${h}:${m1} 到 ${h}:${m2} 休息，總共走了幾分鐘？`, answer: diff, options: [diff, diff+10, 60, diff-5] }; },
+        // 15. 判斷正確時間表示
+        () => { return { text: `晚上 8 點也可以說成幾時？`, answer: 20, options: [20, 8, 18, 24] }; },
+    ];
+}
+
+// =========================================================
+// 場景 6: 古蹟 (形狀) - 修正重複題目，移除令旗題
+// =========================================================
+function createShapeTemplates() {
+    return [
+        // 1. 廟頂
+        () => { return {text:`廟頂上的裝飾常見到？`, answer:'三角形', options:['三角形','圓形','正方形','五邊形']}; },
+        // 2. 香爐
+        () => { return {text:`廟裡的大香爐俯瞰是什麼形狀？`, answer:'圓形', options:['圓形','正方形','長方形','五邊形']}; },
+        // 3. 石階
+        () => { return {text:`廟宇門口的石階大多是？`, answer:'長方形', options:['長方形','圓形','正方形','三角形']}; },
+        // 4. 邊的數量 (正方形)
+        () => { return {text:`一個正方形的香案紙盒有幾條邊？`, answer:4, options:[3,4,5,6]}; },
+        // 5. 角的數量 (三角形)
+        () => { return {text:`一個三角形的旗幟有幾個角？`, answer:3, options:[3,4,5,0]}; },
+        // 6. 零角形狀
+        () => { return {text:`在地上畫一個圈，這個形狀有幾個角？`, answer:0, options:[0, 3, 4, 1]}; },
+        // 7. 長邊判斷
+        () => { return {text:`長方形的邊，是對邊一樣長還是四邊都一樣長？`, answer:'對邊一樣長', options:['對邊一樣長', '四邊都一樣長', '只有一邊長', '兩邊不一樣長']}; },
+        // 8. 墊子形狀
+        () => { return {text:`神龕前的墊子通常是？`, answer:'長方形', options:['長方形','圓形','正方形','三角形']}; },
+        // 9. 邊與角的數量 (四邊形)
+        () => { return {text:`有 4 個邊和 4 個角的形狀是什麼形？`, answer:'四邊形', options:['四邊形','三角形','圓形','五邊形']}; },
+        // 10. 相同邊長的判斷
+        () => { return {text:`正方形的四個邊都一樣長嗎？`, answer:'是', options:['是', '否', '有兩邊長', '有三邊長']}; },
+        // 11. 磚塊形狀
+        () => { return {text:`鋪在廟埕地上的磚塊，最常見的形狀是什麼？`, answer:'正方形', options:['正方形','圓形','三角形','五邊形']}; },
+        // 12. 組合形狀的判斷
+        () => { return {text:`用兩個一樣大的三角形，可以拼出什麼形狀？`, answer:'四邊形', options:['四邊形','五邊形','圓形','六邊形']}; },
+        // 13. 邊的數量 (五邊形)
+        () => { return {text:`一個五角形的物品有幾條邊？`, answer:5, options:[3,4,5,6]}; },
+        // 14. 圓形的特徵
+        () => { return {text:`圓形有邊或角嗎？`, answer:'沒有', options:['沒有','有邊沒有角','有角沒有邊','都有']}; },
+        // 15. 生活物品形狀 (供桌)
+        () => { return {text:`廟裡的供桌桌面通常是？`, answer:'長方形', options:['長方形','圓形','橢圓形','梯形']}; },
+    ];
+}
+
+
+// --- 5. 啟動檢查：確保 startGame 已定義 ---
+window.onload = function() {
+    console.log("遊戲腳本載入完成。");
+    // 檢查點
+    if (typeof window.startGame !== 'function') {
+         console.error("致命錯誤：window.startGame 函式未找到。請檢查 HTML 檔案中是否有未閉合的標籤或語法錯誤。");
+    }
+    unlockedLevel = 0;
+};
+
+</script>
+</body>
+</html>
